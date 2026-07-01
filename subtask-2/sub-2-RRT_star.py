@@ -4,16 +4,11 @@ import random
 import time
 import math
 
-# ----------------------------
-# USER TUNABLES
-# ----------------------------
 SCENE = "FloorPlan1"
 W, H = 300, 300
 
-# Slow down so you can see it
 STEP_DELAY = 0.20
 
-# Execution controls
 MOVE_MAG_FAR = 0.25
 MOVE_MAG_NEAR = 0.10
 ROT_DEG_FAR = 10
@@ -23,31 +18,23 @@ ANGLE_EPS_NEAR = 3
 NEAR_DIST = 1.2
 
 # Stop criteria
-REACH_THRESH_SNAPPED = 0.25   # to snapped goal
-REACH_THRESH_RAW = 0.60       # to raw object center (often on counter etc.)
+REACH_THRESH_SNAPPED = 0.25  
+REACH_THRESH_RAW = 0.60       
 
 # RRT* parameters
 RRT_MAX_ITERS = 6000
-GOAL_BIAS = 0.12              # probability of sampling the goal
-STEP_SIZE = 0.75              # meters (tree expansion step)
-RADIUS_MIN = 1.25             # meters (rewire/search radius lower bound)
+GOAL_BIAS = 0.12             
+STEP_SIZE = 0.75             
+RADIUS_MIN = 1.25             
 SMOOTH_TRIES = 150
 
-# Safety
 MAX_ACTION_STEPS = 1200
-NO_PROGRESS_LIMIT = 4         # consecutive "pose didn't change" counts
+NO_PROGRESS_LIMIT = 4       
 
-# ----------------------------
-# Helpers
-# ----------------------------
 def norm2(a, b):
     return float(np.linalg.norm(a - b))
 
 def angle_to_target_deg(curr_xz, target_xz):
-    """
-    AI2-THOR convention: yaw=0 faces +z, yaw=90 faces +x.
-    So desired yaw = atan2(dx, dz) in degrees.
-    """
     dx = target_xz[0] - curr_xz[0]
     dz = target_xz[1] - curr_xz[1]
     ang = math.degrees(math.atan2(dx, dz)) % 360.0
@@ -70,10 +57,8 @@ def build_reachable_arrays(reachable_positions):
     return R, Y
 
 def infer_grid_size(R):
-    # estimate smallest non-zero pairwise distance (rough)
     if len(R) < 2:
         return 0.25
-    # sample a few points to keep it fast
     idx = np.random.choice(len(R), size=min(30, len(R)), replace=False)
     dmin = 1e9
     for i in idx:
@@ -81,10 +66,8 @@ def infer_grid_size(R):
         di = di[di > 1e-6]
         if len(di):
             dmin = min(dmin, float(np.min(di)))
-    # fallback
     if not np.isfinite(dmin) or dmin > 10:
         return 0.25
-    # round to nice value
     return round(dmin / 0.05) * 0.05
 
 class ReachableIndex:
@@ -104,10 +87,6 @@ class ReachableIndex:
         return float(self.Y[i])
 
 def edge_is_free(a, b, reach: ReachableIndex, grid, tol, blocked_idx_set):
-    """
-    Approx collision check: along straight segment, every ~grid/2 point must be close to reachable.
-    Also disallow endpoints that are explicitly blocked.
-    """
     _, ia = reach.snap(a)
     _, ib = reach.snap(b)
     if ia in blocked_idx_set or ib in blocked_idx_set:
@@ -122,9 +101,7 @@ def edge_is_free(a, b, reach: ReachableIndex, grid, tol, blocked_idx_set):
             return False
     return True
 
-# ----------------------------
-# RRT* Planner (on reachable set)
-# ----------------------------
+
 def rrt_star_plan(reach: ReachableIndex, start_xz, goal_xz, grid,
                   max_iters=6000, goal_bias=0.10, step_size=0.75,
                   radius_min=1.25, blocked_idx_set=None):
@@ -134,11 +111,9 @@ def rrt_star_plan(reach: ReachableIndex, start_xz, goal_xz, grid,
     start_s, start_i = reach.snap(start_xz)
     goal_s, goal_i = reach.snap(goal_xz)
 
-    tol = grid * 0.51  # tolerance for "reachable along segment"
-
-    # Tree storage
+    tol = grid * 0.51  
     nodes = [start_s]
-    node_idx = [start_i]  # snapped reachable index for each node
+    node_idx = [start_i]
     parent = [-1]
     cost = [0.0]
 
@@ -164,16 +139,13 @@ def rrt_star_plan(reach: ReachableIndex, start_xz, goal_xz, grid,
         x_new, _ = reach.snap(x_new)
         return x_new
 
-    # Main loop
     best_goal_node = None
     best_goal_cost = float("inf")
 
     for it in range(max_iters):
-        # Sample
         if random.random() < goal_bias:
             x_rand = goal_s
         else:
-            # sample from reachable positions directly
             ridx = random.randrange(len(reach.R))
             if ridx in blocked_idx_set:
                 continue
@@ -193,13 +165,11 @@ def rrt_star_plan(reach: ReachableIndex, start_xz, goal_xz, grid,
         if not edge_is_free(x_near, x_new, reach, grid, tol, blocked_idx_set):
             continue
 
-        # Rewire radius (simple practical choice)
         n = len(nodes) + 1
         radius = max(radius_min, 2.0 * math.sqrt(math.log(n) / n))
 
         candidates = near_nodes(x_new, radius)
 
-        # Choose best parent
         best_p = j_near
         best_c = cost[j_near] + norm2(x_near, x_new)
 
@@ -217,7 +187,6 @@ def rrt_star_plan(reach: ReachableIndex, start_xz, goal_xz, grid,
         cost.append(best_c)
         new_node_id = len(nodes) - 1
 
-        # Rewire neighbors through x_new
         for j in candidates:
             xj = nodes[j]
             new_cost = cost[new_node_id] + norm2(x_new, xj)
@@ -226,14 +195,12 @@ def rrt_star_plan(reach: ReachableIndex, start_xz, goal_xz, grid,
                     parent[j] = new_node_id
                     cost[j] = new_cost
 
-        # Check connection to goal
         dg = norm2(x_new, goal_s)
         if dg <= grid * 0.51:
             if cost[new_node_id] < best_goal_cost:
                 best_goal_cost = cost[new_node_id]
                 best_goal_node = new_node_id
 
-    # If goal not reached exactly, connect nearest-to-goal if possible
     if best_goal_node is None:
         A = np.array(nodes, dtype=float)
         j = int(np.argmin(np.linalg.norm(A - goal_s, axis=1)))
@@ -247,7 +214,6 @@ def rrt_star_plan(reach: ReachableIndex, start_xz, goal_xz, grid,
     if best_goal_node is None:
         return None, start_s, goal_s
 
-    # Reconstruct path
     path = []
     cur = best_goal_node
     while cur != -1:
@@ -272,9 +238,7 @@ def smooth_path(path, reach: ReachableIndex, grid, blocked_idx_set, tries=150):
             path = path[:i+1] + path[j:]
     return path
 
-# ----------------------------
-# Execution (follow waypoints)
-# ----------------------------
+
 def get_agent_xz_rot(controller):
     a = controller.last_event.metadata["agent"]
     x = float(a["position"]["x"])
@@ -290,30 +254,25 @@ def follow_waypoints(controller, path, goal_raw_xz, goal_snapped_xz, reach: Reac
     no_prog = 0
     action_steps = 0
 
-    # Walk through waypoints (skip path[0] since it's the current location)
     wp_i = 1
     while action_steps < MAX_ACTION_STEPS:
         pos, rot = get_agent_xz_rot(controller)
 
-        # Success check
         d_sn = norm2(pos, goal_snapped_xz)
         d_raw = norm2(pos, goal_raw_xz)
         if d_sn <= REACH_THRESH_SNAPPED or d_raw <= REACH_THRESH_RAW:
             return True, "Reached goal"
 
         if wp_i >= len(path):
-            # no more waypoints, but not reached: fail and let replanner handle
             return False, "End of path but not reached"
 
         wp = path[wp_i]
         d_wp = norm2(pos, wp)
 
-        # If close to waypoint, advance
         if d_wp <= max(grid * 0.6, 0.20):
             wp_i += 1
             continue
 
-        # Adaptive control near target
         near = (norm2(pos, goal_snapped_xz) < NEAR_DIST)
         move_mag = MOVE_MAG_NEAR if near else MOVE_MAG_FAR
         rot_deg = ROT_DEG_NEAR if near else ROT_DEG_FAR
@@ -325,27 +284,22 @@ def follow_waypoints(controller, path, goal_raw_xz, goal_snapped_xz, reach: Reac
         prev_pos = pos.copy()
 
         if abs(diff) > ang_eps:
-            # rotate toward waypoint
             deg = min(rot_deg, abs(diff))
             action = "RotateRight" if diff > 0 else "RotateLeft"
             ev = controller.step(action=action, degrees=deg)
         else:
-            # move forward
             ev = controller.step(action="MoveAhead", moveMagnitude=move_mag)
 
         ok = bool(ev.metadata.get("lastActionSuccess", False))
         pos2, _ = get_agent_xz_rot(controller)
         moved = norm2(prev_pos, pos2)
 
-        # Detect "soft failure": ok=True but didn't move
         if (not ok) or (moved < 0.01 and ev.metadata.get("lastActionSuccess", True)):
             no_prog += 1
         else:
             no_prog = 0
 
-        # If no progress repeatedly -> mark front cell blocked & trigger replanning
         if no_prog >= NO_PROGRESS_LIMIT:
-            # approximate "front" point in current heading
             yaw = math.radians(rot)
             front = np.array([pos[0] + math.sin(yaw) * grid, pos[1] + math.cos(yaw) * grid], dtype=float)
             _, fidx = reach.snap(front)
@@ -357,9 +311,6 @@ def follow_waypoints(controller, path, goal_raw_xz, goal_snapped_xz, reach: Reac
 
     return False, "Max action steps hit"
 
-# ----------------------------
-# MAIN
-# ----------------------------
 def main():
     controller = Controller(scene=SCENE, width=W, height=H, renderDepthImage=False)
 
@@ -377,7 +328,6 @@ def main():
     grid = infer_grid_size(R)
     print(f"Inferred gridSize: {grid}")
 
-    # Filter target objects to reduce unreachable/weird targets
     filtered_objects = [o for o in objects if ("position" in o and o["position"]["y"] < 1.2)]
     if objects:
         target_obj = random.choice(filtered_objects) if filtered_objects else random.choice(objects)
@@ -388,14 +338,11 @@ def main():
         raw_target = np.array([2.0, 2.0], dtype=float)
         print("No objects found, using fallback target:", raw_target)
 
-    # Snap start and goal to reachable
-    # Teleport to a reachable start near (0, 1.5)
     start_guess = np.array([0.0, 1.5], dtype=float)
     start_sn, start_i = reach.snap(start_guess)
     start_y = reach.y_of_idx(start_i)
     controller.step(action="Teleport", x=float(start_sn[0]), y=float(start_y), z=float(start_sn[1]))
 
-    # goal snapped
     goal_sn, goal_i = reach.snap(raw_target)
     print(f"Snapped target to reachable: {goal_sn}")
 
@@ -405,14 +352,12 @@ def main():
     blocked = set()
     overall_iters = 0
 
-    # Plan-execute-replan loop
     while overall_iters < 30:
         overall_iters += 1
 
         cur_pos, _ = get_agent_xz_rot(controller)
         cur_sn, cur_i = reach.snap(cur_pos)
 
-        # If already close enough
         if norm2(cur_pos, goal_sn) <= REACH_THRESH_SNAPPED or norm2(cur_pos, raw_target) <= REACH_THRESH_RAW:
             print("Already at goal region.")
             break
@@ -435,7 +380,6 @@ def main():
 
         plan = smooth_path(plan, reach, grid, blocked, tries=SMOOTH_TRIES)
 
-        # Report plan length
         length = 0.0
         for i in range(1, len(plan)):
             length += norm2(plan[i-1], plan[i])
@@ -459,7 +403,6 @@ def main():
             time.sleep(5)
             break
 
-    # Final report
     final_pos, _ = get_agent_xz_rot(controller)
     err_raw = norm2(final_pos, raw_target)
     err_sn = norm2(final_pos, goal_sn)

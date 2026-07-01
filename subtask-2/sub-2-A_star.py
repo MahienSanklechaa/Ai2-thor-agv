@@ -5,15 +5,11 @@ import time
 import heapq
 import cv2
 
-# --- slow down simulation so you can see it ---
-STEP_DELAY = 0.25  # seconds (try 0.10 to 0.40)
-
-# --- accuracy / stopping ---
-REACH_THRESH_RAW = 0.60  # Stop when bot is within this distance to RAW object (x,z)
+STEP_DELAY = 0.25
+REACH_THRESH_RAW = 0.60 
 WAIT_ON_REACH_SEC = 5
 
-# --- debug image saving ---
-SAVE_DEBUG_EVERY = 5  # save image every N steps (0 disables)
+SAVE_DEBUG_EVERY = 5 
 
 # Initialize AI2-THOR to load a scene;
 controller = Controller(scene="FloorPlan1", width=300, height=300, renderDepthImage=False)
@@ -27,8 +23,7 @@ event = controller.step(action="GetReachablePositions")
 reachable_positions = event.metadata["actionReturn"]
 print(f"Reachable positions: {len(reachable_positions)} points available")
 
-# --- (D) Filter target objects to reduce unreachable/weird targets ---
-# Prefer objects closer to the floor; many unreachable targets are on counters/shelves etc.
+# Filter target objects to reduce unreachable/weird targets
 filtered_objects = [o for o in objects if ("position" in o and o["position"]["y"] < 1.2)]
 if objects:
     target_obj = random.choice(filtered_objects) if filtered_objects else random.choice(objects)
@@ -39,8 +34,6 @@ else:
     raw_target_coords = np.array([2.0, 2.0], dtype=float)
     print("No objects found, using fallback RAW target:", raw_target_coords)
 
-# --- (A) Snap object target to nearest reachable nav position ---
-# This prevents "tries forever" when object center isn't on navmesh.
 def snap_to_reachable(target_xz, reachable_positions):
     if not reachable_positions:
         return target_xz
@@ -53,19 +46,16 @@ def snap_to_reachable(target_xz, reachable_positions):
 snapped_target_coords = snap_to_reachable(raw_target_coords, reachable_positions)
 print("Snapped target to reachable:", snapped_target_coords)
 
-# Moves the agent to (x=0.0, z=1.5, y=0.9).
-#Saves the starting position.
-#Computes initial distance to the target.
+# Moves the agent to (x=0.0, z=1.5, y=0.9),Saves the starting position,Computes initial distance to the target.
 event = controller.step(action="Teleport", x=0.0, z=1.5, y=0.9)
 start_pos = np.array([event.metadata["agent"]["position"]["x"], event.metadata["agent"]["position"]["z"]], dtype=float)
 print(f"Starting position: {start_pos}, Initial snapped distance: {np.linalg.norm(start_pos - snapped_target_coords):.2f}")
 
-#returns grascalw image of frame;
 def get_frame(controller):
     event = controller.step(action="Pass")
     return cv2.cvtColor(event.frame, cv2.COLOR_RGB2GRAY), event.frame
 
-# ---------- A* plumbing over reachable grid ----------
+# A* over reachable grid 
 def infer_grid_size(reachable_positions, fallback=0.25):
     if not reachable_positions or len(reachable_positions) < 10:
         return fallback
@@ -93,7 +83,6 @@ print("Inferred gridSize:", GRID)
 def pos_to_key(x, z, grid=GRID):
     return (int(round(x / grid)), int(round(z / grid)))
 
-# Build node map: key -> (x,z,y)
 nodes = {}
 for p in reachable_positions:
     k = pos_to_key(p["x"], p["z"])
@@ -115,7 +104,6 @@ def key_to_xyz(k):
     x, z, y = nodes[k]
     return x, y, z
 
-# 4-neighborhood (grid)
 NEIGH_OFFSETS = [(1,0), (-1,0), (0,1), (0,-1)]
 
 def neighbors(k, blocked_edges):
@@ -166,7 +154,6 @@ def astar(start_k, goal_k, blocked_edges):
 
     return None
 
-# ---------- Main loop (A* + TELEPORT FOLLOWER) ----------
 prev_frame, _ = get_frame(controller)
 
 start_k = nearest_key(start_pos)
@@ -193,7 +180,7 @@ while step < max_steps:
 
     raw_dist = float(np.linalg.norm(cur_xz - raw_target_coords))
 
-    # --- stop condition based on RAW object position ---
+    # stop condition
     if raw_dist < REACH_THRESH_RAW:
         if target_obj is not None:
             print(f"Target ({target_obj['objectType']}) reached! raw_dist={raw_dist:.3f}m")
@@ -210,12 +197,11 @@ while step < max_steps:
     cur_k = nearest_key(cur_xz)
     next_k = path[path_i + 1]
 
-    # --- TELEPORT to next cell (guaranteed progress) ---
+    # TELEPORT to next cell 
     nx, ny, nz = key_to_xyz(next_k)
     event = controller.step(action="Teleport", x=nx, y=ny, z=nz)
     success = event.metadata.get("lastActionSuccess", False)
 
-    # frame/debug
     _, rgb = get_frame(controller)
     new_xz = np.array([controller.last_event.metadata["agent"]["position"]["x"],
                        controller.last_event.metadata["agent"]["position"]["z"]], dtype=float)
@@ -229,7 +215,7 @@ while step < max_steps:
           f"toNext={dist_to_next:.3f} pos={new_xz} path_i={path_i}/{len(path)-1}")
 
     if not success:
-        # If teleport fails (rare), block that edge and replan
+        # if teleport fails, block that edge and replan
         e = frozenset((cur_k, next_k))
         blocked_edges.add(e)
         print(f"Teleport failed. Blocking edge {cur_k}<->{next_k} and replanning...")
@@ -244,7 +230,6 @@ while step < max_steps:
         path_i = 0
         print(f"Replanned. New path length = {len(path)}")
     else:
-        # Advance
         path_i += 1
 
     step += 1
@@ -261,12 +246,11 @@ final_pos = np.array([
 final_error_raw = float(np.linalg.norm(final_pos - raw_target_coords))
 final_error_snapped = float(np.linalg.norm(final_pos - snapped_target_coords))
 
-print("\n========== FINAL REPORT ==========")
 print(f"Final bot position (x,z):      {final_pos}")
 print(f"Raw object position (x,z):     {raw_target_coords}")
 print(f"Snapped target position (x,z): {snapped_target_coords}")
 print(f"Final error RAW (m):           {final_error_raw:.6f}")
 print(f"(debug) error SNAPPED (m):     {final_error_snapped:.6f}")
-print("==================================\n")
+print("---------------------------------------------------------------------\n")
 
 controller.stop()

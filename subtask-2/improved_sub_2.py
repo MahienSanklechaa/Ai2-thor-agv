@@ -4,23 +4,16 @@ import numpy as np
 import random
 import time
 
-# --- slow down simulation so you can see it ---
-STEP_DELAY = 0.40# seconds (try 0.10 to 0.30)
-
-# Initialize AI2-THOR to load a scene;
+STEP_DELAY = 0.40
 controller = Controller(scene="FloorPlan1", width=300, height=300, renderDepthImage=False)
 
-# selecting a random object as target
 event = controller.step(action="Pass")
 objects = event.metadata["objects"]
 
-# Get reachable positions for teleportation
 event = controller.step(action="GetReachablePositions")
 reachable_positions = event.metadata["actionReturn"]
 print(f"Reachable positions: {len(reachable_positions)} points available")
 
-# --- (D) Filter target objects to reduce unreachable/weird targets ---
-# Prefer objects closer to the floor; many unreachable targets are on counters/shelves etc.
 filtered_objects = [o for o in objects if ("position" in o and o["position"]["y"] < 1.2)]
 if objects:
     target_obj = random.choice(filtered_objects) if filtered_objects else random.choice(objects)
@@ -33,8 +26,6 @@ else:
     raw_target_coords = target_coords.copy()
     print("No objects found, using fallback target:", target_coords)
 
-# --- (A) Snap object target to nearest reachable nav position ---
-# This prevents "tries forever" when object center isn't on navmesh.
 def snap_to_reachable(target_xz, reachable_positions):
     if not reachable_positions:
         return target_xz
@@ -47,23 +38,18 @@ def snap_to_reachable(target_xz, reachable_positions):
 target_coords = snap_to_reachable(target_coords.astype(float), reachable_positions)
 print("Snapped target to reachable:", target_coords)
 
-# Moves the agent to (x=0.0, z=1.5, y=0.9).
-#Saves the starting position.
-#Computes initial distance to the target.
+
 event = controller.step(action="Teleport", x=0.0, z=1.5, y=0.9)
 start_pos = np.array([event.metadata["agent"]["position"]["x"], event.metadata["agent"]["position"]["z"]])
 print(f"Starting position: {start_pos}, Initial distance: {np.linalg.norm(start_pos - target_coords):.2f}")
 
-# Parameters for optical flow;
 feature_params = dict(maxCorners=100, qualityLevel=0.1, minDistance=7, blockSize=7)
 lk_params = dict(winSize=(15, 15), maxLevel=2, criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 10, 0.03))
 
-#returns grascalw image of frame;
 def get_frame(controller):
     event = controller.step(action="Pass")
     return cv2.cvtColor(event.frame, cv2.COLOR_RGB2GRAY), event.frame
 
-#optical flow calc using cv.calcOpticalFlowPyrLK();
 def compute_optical_flow(prev_frame, curr_frame):
     p0 = cv2.goodFeaturesToTrack(prev_frame, mask=None, **feature_params)
     if p0 is None or len(p0) < 2:
@@ -77,13 +63,10 @@ def compute_optical_flow(prev_frame, curr_frame):
         return None, None
     return good_old, good_new
 
-#Computes motion vectors between frames.
-#Finds the converging point of all vectors i.e. the focus of expansion.
 def estimate_foe(old_points, new_points):
     flow_vectors = new_points - old_points
     norms = np.linalg.norm(flow_vectors, axis=1)
 
-    # --- tweak: allow smaller motions (helps near-target fine steps) ---
     mask = norms > 0.4
 
     if np.sum(mask) < 2:
@@ -107,9 +90,7 @@ def estimate_foe(old_points, new_points):
     except:
         return np.array([150.0, 150.0])
 
-#Repulsive forces push away from obstacles;
-#Attractive force pulls toward the target;
-#Combines them to steer the agent;
+#Repulsive forces push away from obstacles,Attractive force pulls toward the target, Combines them to steer the agent;
 def compute_potential_field(old_points, new_points, foe, target_img_coords, obstacles_nearby):
     flow_vectors = new_points - old_points
     repulsive = np.zeros(2, dtype=float)
@@ -126,7 +107,6 @@ def compute_potential_field(old_points, new_points, foe, target_img_coords, obst
 def find_nearest_unvisited(target, reachable_positions, visited_positions):
     distances = [np.linalg.norm(np.array([p["x"], p["z"]]) - target) for p in reachable_positions]
     candidates = [(i, d) for i, d in enumerate(distances)]
-    # Filter out visited positions
     unvisited = []
     for i, d in candidates:
         pos_array = np.array([reachable_positions[i]["x"], reachable_positions[i]["z"]])
@@ -134,15 +114,12 @@ def find_nearest_unvisited(target, reachable_positions, visited_positions):
             unvisited.append((i, d))
     if not unvisited:
         return random.choice(reachable_positions)  # Fallback
-    # Sort by distance and pick the closest
     unvisited.sort(key=lambda x: x[1])
     return reachable_positions[unvisited[0][0]]
 
 def check_obstacles(controller, current_pos, last_move_failed, collision_count):
-    # --- (C) Use real collision signal first ---
     if last_move_failed or collision_count > 0:
         return True
-    # Fallback: nearby object centers (weak, but keep it as a secondary heuristic)
     objects = controller.last_event.metadata["objects"]
     nearby = [obj for obj in objects if np.linalg.norm(np.array([obj["position"]["x"], obj["position"]["z"]]) - current_pos) < 0.5]
     return len(nearby) > 0
@@ -160,21 +137,17 @@ def steer_agent(controller, force, last_pos, stuck_count, fail_count, rotation_c
     
     best_distance = min(best_distance, distance)
 
-    # --- fine control values near the target (better accuracy + looks slower) ---
     near_dist = 1.2
     rotate_deg = 5 if distance < near_dist else 10
     move_mag   = 0.10 if distance < near_dist else 0.25
     angle_eps  = 3 if distance < near_dist else 10
     max_rot_streak = 6 if distance < near_dist else 3
     
-    # Check for stuck state or repeated failures
-    # (tweak: slightly tighter threshold so fine steps aren't misread as progress)
     if np.linalg.norm(current_pos - last_pos) < 0.005:
         stuck_count += 1
     else:
         stuck_count = 0
     
-    # Teleport if stuck, failing, or no progress
     if stuck_count > 3 or fail_count > 3 or collision_count > 3 or (step > 10 and distance > best_distance + 0.1):
         print("Stuck, failing, or no progress, teleporting closer...")
         nearest = find_nearest_unvisited(target_coords, reachable_positions, visited_positions)
@@ -206,7 +179,6 @@ def steer_agent(controller, force, last_pos, stuck_count, fail_count, rotation_c
                     visited_positions.append(new_pos)
             return new_pos, 0, 0, 0, 0, min(best_distance, new_distance), False
     
-    # Use direct target angle when close to target
     angle = target_angle if distance < 3.0 else (np.arctan2(force[1], force[0]) * 180 / np.pi if has_obstacles else target_angle)
     angle_diff = (angle - rotation) % 360
     if angle_diff > 180:
@@ -221,7 +193,6 @@ def steer_agent(controller, force, last_pos, stuck_count, fail_count, rotation_c
         print(f"Rotating {action}, Success: {success}")
         fail_count = 0 if success else fail_count + 1
         rotation_count += 1
-        # rotation shouldn't count as collision
     else:
         event = controller.step(action="MoveAhead", moveMagnitude=move_mag)
         success = event.metadata.get("lastActionSuccess", False)
@@ -229,12 +200,10 @@ def steer_agent(controller, force, last_pos, stuck_count, fail_count, rotation_c
         fail_count = 0 if success else fail_count + 1
         rotation_count = 0  # Reset rotation count after move attempt
         
-        # --- (C) collision handling using lastActionSuccess ---
         if not success:
             last_move_failed = True
             collision_count += 1
             
-            # Escalate: first failure rotate 90, repeated failures rotate 180
             if collision_count == 1:
                 print("Move ahead failed, rotating to avoid obstacle...")
                 event = controller.step(action="RotateLeft", degrees=90)
@@ -244,15 +213,12 @@ def steer_agent(controller, force, last_pos, stuck_count, fail_count, rotation_c
                 event = controller.step(action="RotateRight", degrees=180)
                 print(f"RotateRight 180 success: {event.metadata.get('lastActionSuccess', False)}")
         else:
-            collision_count = 0  # reset on successful move
-    
-    # --- Bugfix: return the NEW position after action, not the old one ---
+            collision_count = 0 
     new_pos = np.array([controller.last_event.metadata["agent"]["position"]["x"],
                         controller.last_event.metadata["agent"]["position"]["z"]])
     
     return new_pos, stuck_count, fail_count, rotation_count, collision_count, best_distance, last_move_failed
 
-# Main loop
 prev_frame, _ = get_frame(controller)
 target_img_coords = np.array([150.0, 150.0])
 last_pos = start_pos
@@ -266,24 +232,16 @@ last_move_failed = False
 visited_positions = [start_pos]
 best_distance = np.linalg.norm(start_pos - target_coords)
 
-# --- (B) Flow timing fix: compute optical flow across actual motion.
-# We will:
-# 1) Use the LAST computed force to act (initially straight toward target using [1,0])
-# 2) After action, capture new frame
-# 3) Compute flow(prev_frame -> curr_frame) and update force for next step
 force = np.array([1.0, 0.0], dtype=float)
 
-# --- improved accuracy ---
-REACH_THRESHOLD = 0.30  # closer stop (works well with navmesh step sizes)
+REACH_THRESHOLD = 0.30  
 
 while step < max_steps:
-    # Take action first using last force (this ensures motion between frames)
     last_pos, stuck_count, fail_count, rotation_count, collision_count, best_distance, last_move_failed = steer_agent(
         controller, force, last_pos, stuck_count, fail_count, rotation_count, collision_count,
         target_coords, reachable_positions, visited_positions, best_distance, last_move_failed
     )
     
-    # Now get the frame AFTER movement
     curr_frame, rgb_frame = get_frame(controller)
     old_points, new_points = compute_optical_flow(prev_frame, curr_frame)
     
@@ -301,15 +259,12 @@ while step < max_steps:
     distance = np.linalg.norm(current_pos - target_coords)
     rotation = controller.last_event.metadata["agent"]["rotation"]["y"]
     
-    # Compute obstacle flag (collision-informed)
     has_obstacles = check_obstacles(controller, current_pos, last_move_failed, collision_count)
     
-    # Update force for the NEXT step based on actual motion flow
     force = compute_potential_field(old_points, new_points, foe, target_img_coords, has_obstacles)
     
     print(f"Step {step}: Distance: {distance:.2f}, Features: {len(old_points)}, FOE: {foe}, Pos: {current_pos}, Rotation: {rotation}")
     
-    # debugging
     debug_frame = rgb_frame.copy()
     cv2.circle(debug_frame, (int(foe[0]), int(foe[1])), 5, (0, 255, 0), -1)
     cv2.circle(debug_frame, (int(target_img_coords[0]), int(target_img_coords[1])), 5, (255, 0, 0), -1)
@@ -326,7 +281,6 @@ while step < max_steps:
     prev_frame = curr_frame.copy()
     step += 1
 
-    # --- slow down so you can visually track movement ---
     time.sleep(STEP_DELAY)
 
 if step >= max_steps:
