@@ -23,20 +23,6 @@ The project is structured into two distinct operational levels designed to evalu
 * **Dynamic Adaptation:** Includes dynamic obstacles and/or doors/state-changes similar to Level 1. Since the global map is unavailable, the system must explore, build enough internal representation to navigate, and continuously adapt its plan as the world changes.
 * **Output Expectations:** A working pipeline demonstrating evidence that the agent adapts to dynamic changes, such as re-routing when a corridor becomes blocked.
 
----
-
-## 🏗️ Repository Architecture
-
-The project components are organized into the following scripts, separating core navigation tasks, baseline evaluations, and vision tracking setups:
-
-* **`main.py`**: The primary script designed for pipeline execution, managing simulator connections and agent initialization.
-* **`improved_sub_2.py`**: The primary pipeline for Level 2 that combines localized path-planning with live camera feedback loops.
-* **`sub-2-RRTx.py`**: The core implementation of the RRTx incremental repair motion planner handling edge-blocking and cost propagation.
-* **`trial_ai2thor.py`**: A dedicated vision tracking framework utilizing live visual buffers and camera stream buffers to compute environment metrics.
-* **`sub-2-A_star.py`**: A grid-based pathfinding baseline script using the classic A* search algorithm for comparison.
-* **`sub-2-RRT_star.py`**: A sampling-based baseline script implementing standard static RRT* path generation.
-
----
 
 ## 📉 Core Methodologies & Algorithms
 
