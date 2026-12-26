@@ -1,50 +1,51 @@
-# Autonomous Navigation via Asymptotic RRTx and Visual Feature Expansion in Dynamic Worlds
+# Navigation in AI2-THOR with optical flow and incremental planning
 
-An advanced two-tier autonomous navigation framework developed within the AI2-THOR simulation environment. This repository implements an integrated system capable of both global trajectory optimization and real-time vision-based navigation. The architecture features an asymptotic, dynamic RRTx planner for live graph rewiring, paired with a local reactive computer vision pipeline utilizing a custom, manually implemented Lucas-Kanade optical flow and Focus of Expansion (FOE) estimation to bypass partial observability constraints.
+Small experiments on moving a simulated robot through a room in [AI2-THOR](https://ai2thor.allenai.org/).
 
----
+| File | What it does |
+|---|---|
+| `subTask-1/main.py` | Lucas-Kanade optical flow written by hand with NumPy, tested on a video |
+| `subTask-1/sparse-starter.py` | The same task with OpenCV's Lucas-Kanade, for comparison |
+| `subtask-2/sub-2-DstarLite.py` | D* Lite planner that repairs its path when a move is blocked |
+| `subtask-2/sub-2-A_star.py` | A* baseline. Moves by teleporting from cell to cell |
+| `subtask-2/improved_sub_2.py` | Drives to a target and uses optical flow to help avoid obstacles |
+| `ex/sub-2-RRT_star.py` | RRT* baseline |
+| `ex/trial_ai2thor.py` | First version of the optical flow robot |
+| `planner_benchmark.py` | Times the D* Lite repairs and checks the paths. Needs only NumPy |
 
-## 🎯 Project Framework Overview
+## D* Lite planner
 
-The project is structured into two distinct operational levels designed to evaluate global graph resilience and local vision-driven reactive control:
+```mermaid
+flowchart LR
+  A[Reachable cells<br/>from AI2-THOR] --> B[Grid graph]
+  B --> C[D* Lite plans<br/>from goal to robot]
+  C --> D[Turn or move<br/>one step]
+  D -->|move worked| C
+  D -->|move blocked| E[Block that edge<br/>and repair the path]
+  E --> C
+```
 
-### 🔹 LEVEL 1: NAVIGATION WITH A DYNAMIC WORLD
-* **Objective:** Navigate the agent from its start location to the goal location in a given map.
-* **Map Access:** The agent is given access to the environment’s map/automap or an equivalent global layout view provided by the simulator setup.
-* **Planning Requirement:** Navigation must use **RRTx** as the motion planner to compute and update the route.
-* **Dynamic Elements:** The environment is not static. During navigation, the agent may encounter dynamic obstacles (e.g., moving entities) and/or state changes in the map such as doors opening/closing or becoming blocked/unblocked.
-* **Online Re-planning:** The agent must handle these changes online, meaning it should be able to re-plan and continue toward the goal without restarting.
-* **Output Expectations:** A working navigation pipeline that reaches the goal reliably along with clear logging/visualization showing the agent’s path and how it adapts when the environment changes.
+When a move fails, the planner updates only the affected cells and does not plan again from the start.
 
-### 🔹 LEVEL 2: PARTIAL OBSERVABILITY + ONLINE RE-PLANNING
-* **Objective:** Reach the goal in Level 2 without access to the global map.
-* **Map Restriction:** The global map/automap is no longer provided. The agent must navigate using only its on-board observations, such as the available visual buffers and game variables exposed by the simulator.
-* **Planning Requirement:** The system must still use **RRTx** for planning and online re-planning.
-* **Dynamic Adaptation:** Includes dynamic obstacles and/or doors/state-changes similar to Level 1. Since the global map is unavailable, the system must explore, build enough internal representation to navigate, and continuously adapt its plan as the world changes.
-* **Output Expectations:** A working pipeline demonstrating evidence that the agent adapts to dynamic changes, such as re-routing when a corridor becomes blocked.
+**Benchmark:** 100 random grid maps with about 350 cells and 447 blocked edges. Every repaired path had the same cost as Dijkstra's shortest path. A repair took about 0.5 ms on average, and planning from scratch took about 2.4 ms. These maps are random grids, not AI2-THOR rooms, and the times depend on the computer.
 
+## Optical flow robot
 
-## 📉 Core Methodologies & Algorithms
+1. Track up to 100 corners between two frames with Lucas-Kanade (OpenCV).
+2. Estimate the Focus of Expansion, the image point that the motion spreads out from, with least squares.
+3. When an obstacle is near and the target is over 3 m away, use the flow to choose the direction. Otherwise, turn towards the target.
 
-### 1. Asymptotic Dynamic Graph Repair (RRTx)
-The `sub-2-RRTx.py` script implements an incremental repair planner on a geometric graph to handle unexpected workspace changes instantly:
-* **Vertex Cost Propagation:** Maintains explicit `g` (cost-to-go) and `rhs` (lookahead cost) values across nodes, using a priority queue to manage inconsistent states.
-* **Dynamic Edge Cost Updates:** When a movement fails or a collision is registered, the planner invokes `planner.block_edge(u, v)`, setting the local edge weight to infinity.
-* **Instant Rerouting:** Instead of rebuilding the tree from scratch, the algorithm propagates the graph changes backward through the tree, repairing the optimal policy loop under a 0.1-second threshold.
+## Limits
+- The robot reads its own position, the target's position and the reachable cells from the simulator. It does **not** navigate by camera alone.
+- The optical flow robot teleports to a reachable cell nearer the target when it gets stuck.
+- The planner and the optical flow robot are separate scripts.
+- Everything was written for one room, `FloorPlan1`.
 
-### 2. Manual Lucas-Kanade Optical Flow & Focus of Expansion (FOE)
-For partially observable setups where map metadata is unavailable, the agent shifts to a local reactive vision system implemented across `trial_ai2thor.py` and `improved_sub_2.py`:
-* **Manual Feature Tracking:** Captures sequential visual frames via `get_frame()` and evaluates pixel displacement using a manual implementation of Lucas-Kanade optical flow (`cv2.calcOpticalFlowPyrLK`). It isolates moving elements by tracking velocity fields across consecutive matrices.
-* **Egomotion & Looming Detection:** Spatially filters small noise vectors out to isolate expanding threats using an optimization mask.
-* **FOE Estimation:** Evaluates the Focus of Expansion by mapping a line through old and new pixel vectors and solving a least-squares linear system via `np.linalg.lstsq()`.
-* **Potential Field Steering:** Feeds the estimated FOE into `compute_potential_field()`, blending attractive vectors pulling towards targets with repulsive forces pushing away from expanding obstacle hazards.
-
----
-
-## ⚙️ Setup and Installation
-
-### Dependencies
-Ensure the necessary libraries are configured in your Python environment:
-
+## Run it
 ```bash
 pip install ai2thor numpy opencv-python
+python subTask-1/main.py
+python subtask-2/sub-2-DstarLite.py
+python planner_benchmark.py
+```
+Run these from the main folder.

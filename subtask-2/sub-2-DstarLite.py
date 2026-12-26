@@ -30,7 +30,7 @@ def yaw_from_event(event):
 def angle_deg_to_target(current_xz, target_xz):
     dx = target_xz[0] - current_xz[0]
     dz = target_xz[1] - current_xz[1]
-    return (atan2(dz, dx) * 180.0 / pi) 
+    return atan2(dx, dz) * 180.0 / pi   # AI2-THOR yaw: 0 deg = +z, 90 deg = +x
 
 def wrap_angle_deg(a):
     a = (a + 180.0) % 360.0 - 180.0
@@ -66,10 +66,10 @@ def infer_grid_size(reachable_positions):
             return cand
     return float(g)
 
-class RRTxLite:
+class DStarLite:
     
-    # RRTx incremental repair planner on a geometric graph
-    # maintains g and rhs (lmc) values, priority queue for inconsistent nodes
+    # D* Lite: incremental repair planner on the grid of reachable cells
+    # maintains g and rhs values, priority queue for inconsistent nodes
     # supports dynamic edge cost updates (blocks edges when collisions happen)
 
     INF = 1e18
@@ -281,8 +281,8 @@ def run():
     start_id = nearest_node_id(nodes_xz, start_xz)
     goal_id = nearest_node_id(nodes_xz, snapped_goal)
 
-    # Initialize RRTx planner 
-    planner = RRTxLite(nodes_xz, neighbors, start_id, goal_id)
+    # Initialize D* Lite planner
+    planner = DStarLite(nodes_xz, neighbors, start_id, goal_id)
 
     planner.compute_shortest_path()
 
@@ -290,7 +290,7 @@ def run():
     stuck_steps = 0
     last_xz = start_xz.copy()
 
-    print("\n Running RRTx-style incremental navigation")
+    print("\n Running D* Lite navigation")
     print("Controls used: RotateLeft/RotateRight + MoveAhead\n")
 
     while step < 2000:
@@ -351,7 +351,7 @@ def run():
 
         time.sleep(STEP_DELAY)
 
-        # Detect stuck / collision and update planner dynamically (RRTx repair trigger)
+        # Detect stuck / collision and update planner dynamically (D* Lite repair trigger)
         if (not ok) or (progress < MIN_PROGRESS_EPS and "MoveAhead" in action):
             stuck_steps += 1
             if "MoveAhead" in action:

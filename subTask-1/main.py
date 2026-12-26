@@ -23,7 +23,7 @@ trail_length = 40
 motion_threshold = 5
 min_motion_area = 500
 
-cap = cv2.VideoCapture('subTask-1\OPF.mp4')
+cap = cv2.VideoCapture('subTask-1/OPF.mp4')
 
 # Read first frame
 ret, prev_frame = cap.read()
@@ -70,8 +70,9 @@ while True:
     motion_regoin = np.zeros_like(motion)
     for con in contours:
         if cv2.contourArea(con) > min_motion_area:
-            x, y, w, h = cv2.boundingRect(con)
-            cv2.rectangle(motion_regoin, (x, y), (x+w, y+h), 255, -1)
+            # bw, bh: do not reuse w here, it is the Lucas-Kanade half window
+            x, y, bw, bh = cv2.boundingRect(con)
+            cv2.rectangle(motion_regoin, (x, y), (x+bw, y+bh), 255, -1)
 
     new_points = []
     valid_indices = []

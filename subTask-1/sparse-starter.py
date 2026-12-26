@@ -1,7 +1,7 @@
 import cv2 as cv
 import numpy as np
 
-cap=cv.VideoCapture("OPF.mp4")
+cap=cv.VideoCapture("subTask-1/OPF.mp4")
 ret, first_frame = cap.read()
 #params for Shi-tomsi corner detection
 feature_params=dict(maxCorners=250, qualityLevel=0.1,minDistance=5,blockSize=7)

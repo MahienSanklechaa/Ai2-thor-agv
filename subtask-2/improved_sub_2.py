@@ -131,7 +131,7 @@ def steer_agent(controller, force, last_pos, stuck_count, fail_count, rotation_c
     rotation = controller.last_event.metadata["agent"]["rotation"]["y"]
     
     target_dir = target_coords - current_pos
-    target_angle = np.arctan2(target_dir[1], target_dir[0]) * 180 / np.pi
+    target_angle = np.arctan2(target_dir[0], target_dir[1]) * 180 / np.pi   # AI2-THOR yaw: 0 deg = +z, 90 deg = +x
     has_obstacles = check_obstacles(controller, current_pos, last_move_failed, collision_count)
     distance = np.linalg.norm(current_pos - target_coords)
     
